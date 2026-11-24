@@ -1,0 +1,181 @@
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: 8
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    networks:
+      - clusterflow
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic images --partitions 8 --replication-factor 1
+    networks:
+      - clusterflow
+    restart: "no"
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-clusterflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-clusterflow-dev-secret}
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - clusterflow
+
+  minio-init:
+    image: bitnamilegacy/minio-client:2025.5.21-debian-12-r4
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - mc --config-dir /tmp/clusterflow-mc alias set local http://minio:9000 "$${MINIO_ACCESS_KEY:-clusterflow}" "$${MINIO_SECRET_KEY:-clusterflow-dev-secret}" && mc --config-dir /tmp/clusterflow-mc mb --ignore-existing local/"$${MINIO_BUCKET:-images}"
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-clusterflow}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-clusterflow-dev-secret}
+      MINIO_BUCKET: ${MINIO_BUCKET:-images}
+    networks:
+      - clusterflow
+    restart: "no"
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - clusterflow
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-clusterflow}
+      POSTGRES_USER: ${POSTGRES_USER:-clusterflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clusterflow-dev-password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - clusterflow
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-clusterflow}:${POSTGRES_PASSWORD:-clusterflow-dev-password}@postgres:5432/${POSTGRES_DB:-clusterflow}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-clusterflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clusterflow-dev-password}
+      POSTGRES_DB: ${POSTGRES_DB:-clusterflow}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-clusterflow}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-clusterflow-dev-secret}
+      MINIO_BUCKET: ${MINIO_BUCKET:-images}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-images}
+      KAFKA_RETRIES: ${KAFKA_RETRIES:-5}
+      KAFKA_RETRY_BACKOFF_SECONDS: ${KAFKA_RETRY_BACKOFF_SECONDS:-0.5}
+      QDRANT_URL: http://qdrant:6333
+      VECTOR_STORE: ${VECTOR_STORE:-stub}
+      API_HOST: ${API_HOST:-0.0.0.0}
+      API_PORT: ${API_PORT:-8000}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      qdrant:
+        condition: service_healthy
+    networks:
+      - clusterflow
+
+  # M4 supplies the worker image; omit container_name to allow --scale worker=N.
+  # worker:
+  #   image: clusterflow-worker
+  #   env_file:
+  #     - .env
+  #   depends_on:
+  #     kafka:
+  #       condition: service_healthy
+  #     postgres:
+  #       condition: service_healthy
+  #   networks:
+  #     - clusterflow
+
+networks:
+  clusterflow:
+    name: clusterflow
+
+volumes:
+  minio_data:
+  postgres_data:
+  qdrant_data:

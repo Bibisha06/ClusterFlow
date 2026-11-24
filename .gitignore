@@ -1,0 +1,14 @@
+.env
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+sample_images/
+**/sample_images/
+data/
+**/data/
+postgres_data/
+minio_data/
+qdrant_data/
