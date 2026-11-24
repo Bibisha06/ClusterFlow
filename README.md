@@ -34,7 +34,6 @@ you intend to reset your local settings.
 In PowerShell, start Docker Desktop and wait for its Linux engine, then run:
 
 ```powershell
-Set-Location 'C:\Users\Mithali satish\cc-ml\clusterflow'
 docker info
 docker compose up -d --build
 docker compose ps
