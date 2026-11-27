@@ -1,0 +1,38 @@
+[
+  {
+    "workers": 1,
+    "requests": 10,
+    "elapsed_seconds": 0.33299339993391186,
+    "requests_per_second": 30.03062523757128,
+    "mean_latency_seconds": 0.028317900002002717,
+    "p50_latency_seconds": 0.02563159994315356,
+    "p95_latency_seconds": 0.03839490003883839
+  },
+  {
+    "workers": 2,
+    "requests": 20,
+    "elapsed_seconds": 0.4241369999945164,
+    "requests_per_second": 47.15457505536791,
+    "mean_latency_seconds": 0.04106369001674466,
+    "p50_latency_seconds": 0.034251100034452975,
+    "p95_latency_seconds": 0.0638897999888286
+  },
+  {
+    "workers": 4,
+    "requests": 40,
+    "elapsed_seconds": 0.5922050999943167,
+    "requests_per_second": 67.54416670910783,
+    "mean_latency_seconds": 0.058132007499807514,
+    "p50_latency_seconds": 0.042247100034728646,
+    "p95_latency_seconds": 0.13138919998891652
+  },
+  {
+    "workers": 8,
+    "requests": 80,
+    "elapsed_seconds": 1.1090120999142528,
+    "requests_per_second": 72.13627336093582,
+    "mean_latency_seconds": 0.10702733125799568,
+    "p50_latency_seconds": 0.08914139994885772,
+    "p95_latency_seconds": 0.21800400002393872
+  }
+]

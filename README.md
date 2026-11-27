@@ -222,10 +222,47 @@ Kafka topic `images` carries one JSON message for each stored, queued image:
 
 `contracts/messages.py` defines this Pydantic message and `TOPIC`. Host
 producers use `localhost:29092`; containers use `kafka:9092`.
-`contracts/ml.py` provides placeholder `embed(image_bytes)` and
-`cluster(vectors)` functions. `contracts/vector_store.py` implements an
-in-memory Qdrant-compatible contract with `store_embedding`, `search`, and
-`get_job_points(job_id)`.
+`contracts/ml.py` provides `embed(image_bytes, model_name=None)`,
+`preprocess_image`, `perceptual_hash`, `image_sha256`, `is_exact_duplicate`, and
+`is_near_duplicate`. `embed` returns a normalized 512-dimensional vector and
+a 64-bit DCT perceptual hash. It uses CLIP by default; set `ML_MODEL=mobilenet`
+to use pretrained MobileNetV3-Small.
+Exact duplicates are compared by SHA-256 of the original bytes; near-duplicate
+checks compare perceptual-hash Hamming distance.
+Model loading is lazy and downloads pretrained weights on first use. Install
+the optional model dependencies with
+`python -m pip install -r requirements-ml.txt`. Both models return vectors
+sized for the existing Qdrant contract; MobileNet's pooled feature vector is
+adaptively pooled to 512 dimensions. `cluster(vectors)` remains a placeholder.
+`contracts/vector_store.py` implements an in-memory Qdrant-compatible
+contract with `store_embedding`, `search`, and `get_job_points(job_id)`.
+
+### ML and load benchmarks
+
+Compare embedding throughput and pairwise
+duplicate-detection precision, recall, F1, and accuracy:
+
+```powershell
+python scripts/benchmark_models.py --scenes 6 --output ml-benchmark.json
+```
+
+The model benchmark requires the optional ML dependencies and pretrained
+weights. Its results are measured on the synthetic set and should not be
+treated as production-quality thresholds.
+
+With the API and its dependencies running, measure upload API concurrency:
+
+```powershell
+python scripts/make_sample_images.py
+python scripts/benchmark_api.py --base-url http://localhost:8000 `
+  --image-dir sample_images --workers 1 2 4 8 --output upload-benchmark.json
+```
+
+This sends five uploads per client by default and reports request throughput
+and latency. It benchmarks concurrent API uploads, **not** image-processing
+worker throughput: the M4 worker service is still a placeholder, so the
+1/2/4/8 processing-worker comparison must be rerun when that service is
+available. Benchmark JSON files are generated locally and are not committed.
 
 The shared Qdrant collection is named `embeddings`, uses cosine distance, and
 stores payload keys `image_id`, `job_id`, `cluster_id`, and `minio_key`.
