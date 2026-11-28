@@ -72,6 +72,21 @@ def test_cluster_rejects_invalid_inputs_and_params(vectors, kwargs, match):
 
 
 def test_embed_contract_remains_preserved():
-    vector, phash = embed(b"sample-image-bytes")
+    import inspect
+    from io import BytesIO
+
+    from PIL import Image
+
+    sig = inspect.signature(embed)
+    assert list(sig.parameters.keys())[:1] == ["image_bytes"]
+
+    buf = BytesIO()
+    Image.new("RGB", (32, 32), "blue").save(buf, format="JPEG")
+    try:
+        vector, phash = embed(buf.getvalue())
+    except RuntimeError as exc:
+        if "optional ML dependencies" in str(exc):
+            pytest.skip("Optional ML dependencies (open_clip/torch) not installed")
+        raise
     assert len(vector) == 512
     assert isinstance(phash, str) and len(phash) == 16

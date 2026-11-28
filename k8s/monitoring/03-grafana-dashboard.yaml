@@ -1,0 +1,139 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-clusterflow
+  namespace: clusterflow
+data:
+  clusterflow-overview.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [],
+      "panels": [
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+          "id": 1,
+          "title": "Active Worker Replicas",
+          "type": "stat",
+          "targets": [
+            { "expr": "count(up{app=\"worker\"} == 1)", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops" } },
+          "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+          "id": 2,
+          "title": "Worker Throughput (images/s)",
+          "type": "stat",
+          "targets": [
+            { "expr": "sum(rate(images_processed_total[1m]))", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "s" } },
+          "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+          "id": 3,
+          "title": "Worker Image Latency (p95)",
+          "type": "stat",
+          "targets": [
+            { "expr": "histogram_quantile(0.95, sum(rate(image_latency_seconds_bucket[1m])) by (le))", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+          "id": 4,
+          "title": "Kafka Consumer Lag (topic=images)",
+          "type": "stat",
+          "targets": [
+            { "expr": "sum(kafka_consumergroup_lag{topic=\"images\"})", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "ops" } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+          "id": 5,
+          "title": "Throughput: Uploads vs Kafka Published vs Worker Processed",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum(rate(images_uploaded_total[1m]))", "legendFormat": "Uploaded/s", "refId": "A" },
+            { "expr": "sum(rate(kafka_messages_published_total[1m]))", "legendFormat": "Kafka Published/s", "refId": "B" },
+            { "expr": "sum(rate(images_processed_total[1m]))", "legendFormat": "Worker Processed/s", "refId": "C" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "s" } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+          "id": 6,
+          "title": "Latency Quantiles (Worker Processing & API Upload)",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "histogram_quantile(0.50, sum(rate(image_latency_seconds_bucket[1m])) by (le))", "legendFormat": "Worker p50", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum(rate(image_latency_seconds_bucket[1m])) by (le))", "legendFormat": "Worker p95", "refId": "B" },
+            { "expr": "histogram_quantile(0.99, sum(rate(image_latency_seconds_bucket[1m])) by (le))", "legendFormat": "Worker p99", "refId": "C" },
+            { "expr": "histogram_quantile(0.95, sum(rate(upload_latency_seconds_bucket[1m])) by (le))", "legendFormat": "API Upload p95", "refId": "D" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "short" } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "id": 7,
+          "title": "Kafka Consumer Group Lag by Partition",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "kafka_consumergroup_lag{topic=\"images\"}", "legendFormat": "partition {{partition}} ({{consumergroup}})", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "cores" } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "id": 8,
+          "title": "Pod CPU Usage (cores)",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"clusterflow\", container!=\"\"}[1m])) by (pod)", "legendFormat": "{{pod}}", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "bytes" } },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+          "id": 9,
+          "title": "Pod Memory Working Set",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum(container_memory_working_set_bytes{namespace=\"clusterflow\", container!=\"\"}) by (pod)", "legendFormat": "{{pod}}", "refId": "A" }
+          ]
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+          "id": 10,
+          "title": "API Request Rate by Route & Status",
+          "type": "timeseries",
+          "targets": [
+            { "expr": "sum(rate(api_requests_total[1m])) by (path, status)", "legendFormat": "{{path}} ({{status}})", "refId": "A" }
+          ]
+        }
+      ],
+      "refresh": "5s",
+      "schemaVersion": 39,
+      "tags": ["clusterflow", "kubernetes", "kafka"],
+      "templating": { "list": [] },
+      "time": { "from": "now-15m", "to": "now" },
+      "title": "ClusterFlow Observability",
+      "uid": "clusterflow-overview"
+    }
