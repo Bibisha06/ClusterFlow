@@ -5,8 +5,14 @@ __pycache__/
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
 sample_images/
 **/sample_images/
+test-images/
 data/
 **/data/
 postgres_data/

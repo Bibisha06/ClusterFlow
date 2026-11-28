@@ -1,0 +1,266 @@
+{
+  "environment": {
+    "python": "3.13.3",
+    "torch": "2.15.0+cpu",
+    "torchvision": "0.29.2+cpu",
+    "open_clip": "4.2.2",
+    "device": "cpu",
+    "processor": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel"
+  },
+  "dataset": {
+    "scene_count": 6,
+    "images_per_scene": 4,
+    "variants": [
+      "original",
+      "resize",
+      "crop",
+      "jpeg-compression"
+    ]
+  },
+  "models": [
+    {
+      "model": "clip",
+      "image_count": 24,
+      "embedding_dimension": 512,
+      "model_load_and_warmup_seconds": 4.577051700092852,
+      "embedding_norm_min": 0.999999917993385,
+      "embedding_norm_max": 1.000000065317311,
+      "mean_seconds_per_image": 0.08606237500498537,
+      "images_per_second": 11.619479475695071,
+      "sample_timings": [
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.08603670005686581
+        },
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.08197739999741316
+        },
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.11669100006110966
+        },
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.08123740006703883
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.08383709995541722
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.08166759996674955
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.0809909999370575
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.08378820004872978
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.0829714999999851
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.08085489994846284
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.0801679000724107
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.08227419992908835
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.08006230008322746
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.08436509990133345
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.08820080000441521
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.08489110006485134
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.0865867999382317
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.08765130001120269
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.0851742000086233
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.08697080006822944
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.09990330005530268
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.082902199937962
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.09191529999952763
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.08437890000641346
+        }
+      ],
+      "cosine_duplicate_quality": {
+        "threshold": 0.9499145904884627,
+        "precision": 0.8,
+        "recall": 0.6666666666666666,
+        "f1": 0.7272727272727272,
+        "accuracy": 0.9347826086956522
+      },
+      "phash_duplicate_quality": {
+        "threshold": 10,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "accuracy": 1.0
+      }
+    },
+    {
+      "model": "mobilenet",
+      "image_count": 24,
+      "embedding_dimension": 512,
+      "model_load_and_warmup_seconds": 0.14612390007823706,
+      "embedding_norm_min": 0.9999998887374485,
+      "embedding_norm_max": 1.0000001179142055,
+      "mean_seconds_per_image": 0.018253908347105607,
+      "images_per_second": 54.78278848477745,
+      "sample_timings": [
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.012988900067284703
+        },
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.014727399917319417
+        },
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.020448300056159496
+        },
+        {
+          "scene_id": 0,
+          "pipeline_seconds": 0.0169212999753654
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.0223353001056239
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.013323600054718554
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.01985769998282194
+        },
+        {
+          "scene_id": 1,
+          "pipeline_seconds": 0.01895999989937991
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.016070600016973913
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.020870399894192815
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.02094820002093911
+        },
+        {
+          "scene_id": 2,
+          "pipeline_seconds": 0.014520699973218143
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.013858300051651895
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.019088299944996834
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.020461700041778386
+        },
+        {
+          "scene_id": 3,
+          "pipeline_seconds": 0.020232400042004883
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.014690600102767348
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.02136960008647293
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.020070300088264048
+        },
+        {
+          "scene_id": 4,
+          "pipeline_seconds": 0.020027899998240173
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.023439700016751885
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.019405500032007694
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.015321999904699624
+        },
+        {
+          "scene_id": 5,
+          "pipeline_seconds": 0.018155100056901574
+        }
+      ],
+      "cosine_duplicate_quality": {
+        "threshold": 0.967837989870895,
+        "precision": 1.0,
+        "recall": 0.8611111111111112,
+        "f1": 0.9253731343283582,
+        "accuracy": 0.9818840579710145
+      },
+      "phash_duplicate_quality": {
+        "threshold": 10,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "accuracy": 1.0
+      }
+    }
+  ]
+}
