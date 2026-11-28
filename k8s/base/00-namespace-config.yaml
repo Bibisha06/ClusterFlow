@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clusterflow
+  labels:
+    app.kubernetes.io/part-of: clusterflow
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clusterflow-config
+  namespace: clusterflow
+data:
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  MINIO_ENDPOINT: minio:9000
+  MINIO_BUCKET: images
+  MINIO_REGION: us-east-1
+  MINIO_SECURE: "false"
+  MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  KAFKA_TOPIC: images
+  KAFKA_GROUP_ID: clusterflow-workers
+  KAFKA_RETRIES: "5"
+  KAFKA_RETRY_BACKOFF_SECONDS: "0.5"
+  QDRANT_URL: http://qdrant:6333
+  VECTOR_STORE: qdrant
+  API_HOST: 0.0.0.0
+  API_PORT: "8000"
+  MAX_UPLOAD_SIZE_MB: "10"
+  CORS_ORIGINS: "*"
+  LOG_LEVEL: INFO
+  METRICS_PORT: "8001"
+  SIMULATED_LATENCY_MS: "50"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clusterflow-secrets
+  namespace: clusterflow
+type: Opaque
+stringData:
+  POSTGRES_DB: clusterflow
+  POSTGRES_USER: clusterflow
+  POSTGRES_PASSWORD: clusterflow-dev-password
+  DATABASE_URL: postgresql+asyncpg://clusterflow:clusterflow-dev-password@postgres:5432/clusterflow
+  MINIO_ACCESS_KEY: clusterflow
+  MINIO_SECRET_KEY: clusterflow-dev-secret
