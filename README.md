@@ -363,3 +363,41 @@ curl.exe -fsS "http://localhost:8000/jobs/$($job.job_id)/results"
 
 The status update in this example simulates the worker's completion callback; it
 does not run image processing or clustering.
+
+## Similarity search, clustering, and results UI (Member 2)
+
+Member 2's similarity search, DBSCAN clustering, Silhouette Score evaluation, and
+Streamlit results interface live in:
+
+- `contracts/clustering.py` — `cosine_similarity`, `cosine_distance`,
+  `cluster_embeddings` (scikit-learn DBSCAN with `metric="cosine"`, `eps=0.25`,
+  `min_samples=2`), `evaluate_silhouette` (scikit-learn Silhouette Score excluding
+  `-1` noise/outliers by default, returning `None` when undefined),
+  `summarize_clustering`, and `group_by_cluster`.
+- `contracts/ml.py` — preserves `embed(image_bytes)` and delegates `cluster(...)`
+  to `contracts/clustering.py`.
+- `contracts/vector_store.py` — lazy-connecting `QdrantVectorStore` and shared
+  `store_embedding`, `search` (with optional `job_id` filter), `get_job_points`
+  (cursor-paginated past 1,000 records), `update_cluster_ids`, and job-scoped
+  `cluster_job`. Uses `VECTOR_STORE` (`stub` or `qdrant`) and `QDRANT_URL`
+  (`http://qdrant:6333` in Docker, `http://localhost:6333` on the host). Non-UUID
+  `image_id`s are deterministically mapped to UUIDv5 Qdrant point IDs while
+  preserving the original `image_id` in the payload.
+- `ui/app.py` and `ui/data.py` — Streamlit UI displaying real API jobs, cluster
+  assignments, cluster sizes, `-1` outliers, Silhouette Score, and Qdrant cosine
+  similarity search.
+- `requirements-clustering.txt` — dependencies for clustering, Qdrant search,
+  and the Streamlit UI.
+
+Run the Streamlit Results UI from `cc-ml` (with Docker services running):
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run ui/app.py
+```
+
+Run the Member 2 unit tests and API tests:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests api/tests -q
+.\.venv\Scripts\python.exe -m pip check
+```

@@ -1,0 +1,8 @@
+# Member 2: Similarity search, DBSCAN clustering, evaluation, and Streamlit results UI.
+# Shared packages align with api/requirements.txt pins.
+numpy>=1.26,<3
+scikit-learn>=1.5,<2
+qdrant-client==1.12.1
+httpx==0.28.1
+streamlit>=1.40,<2
+pandas>=2.2,<4
