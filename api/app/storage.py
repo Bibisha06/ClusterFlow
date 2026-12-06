@@ -67,5 +67,17 @@ class ImageStorage:
         except (MinioException, HTTPError) as exc:
             raise StorageError(f"MinIO health check failed: {exc}") from exc
 
+    def get_image(self, key: str) -> bytes:
+        """Download image bytes from MinIO."""
+        try:
+            response = self.client.get_object(self.bucket, key)
+            try:
+                return response.read()
+            finally:
+                response.close()
+                response.release_conn()
+        except (MinioException, HTTPError) as exc:
+            raise StorageError(f"Could not download image: {exc}") from exc
+
 
 storage = ImageStorage()
