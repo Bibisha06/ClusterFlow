@@ -1,0 +1,73 @@
+{
+  "images_per_run": 40,
+  "runs": [
+    {
+      "replicas": 1,
+      "job_id": "d0c1b572-34a2-478e-9ebd-b0bed5381736",
+      "status": "completed",
+      "total_images": 40,
+      "processed_images": 40,
+      "failed_images": 0,
+      "upload_seconds": 1.397,
+      "processing_seconds": 4.184,
+      "end_to_end_seconds": 5.581,
+      "throughput_images_per_sec": 9.56,
+      "worker_p50_latency_s": 0.1971,
+      "worker_p95_latency_s": 0.445,
+      "peak_kafka_lag": 3.0,
+      "peak_worker_cpu_cores": 0.079,
+      "peak_worker_memory_mb": 699.4
+    },
+    {
+      "replicas": 2,
+      "job_id": "13dd7576-a083-4d3e-a2e3-8c937a0163b6",
+      "status": "completed",
+      "total_images": 40,
+      "processed_images": 40,
+      "failed_images": 0,
+      "upload_seconds": 1.709,
+      "processing_seconds": 9.364,
+      "end_to_end_seconds": 11.074,
+      "throughput_images_per_sec": 4.27,
+      "worker_p50_latency_s": 0.1925,
+      "worker_p95_latency_s": 0.4759,
+      "peak_kafka_lag": 27.0,
+      "peak_worker_cpu_cores": 0.217,
+      "peak_worker_memory_mb": 921.1
+    },
+    {
+      "replicas": 4,
+      "job_id": "883faa14-1045-4c17-8481-c7ab671efdfd",
+      "status": "completed",
+      "total_images": 40,
+      "processed_images": 40,
+      "failed_images": 0,
+      "upload_seconds": 2.144,
+      "processing_seconds": 6.169,
+      "end_to_end_seconds": 8.312,
+      "throughput_images_per_sec": 6.48,
+      "worker_p50_latency_s": 0.1896,
+      "worker_p95_latency_s": 1.055,
+      "peak_kafka_lag": 15.0,
+      "peak_worker_cpu_cores": 0.388,
+      "peak_worker_memory_mb": 1394.3
+    },
+    {
+      "replicas": 8,
+      "job_id": "a1f29685-c29d-49b6-ad8a-168c2cddb2cf",
+      "status": "completed",
+      "total_images": 40,
+      "processed_images": 40,
+      "failed_images": 0,
+      "upload_seconds": 12.97,
+      "processing_seconds": 54.171,
+      "end_to_end_seconds": 67.141,
+      "throughput_images_per_sec": 0.74,
+      "worker_p50_latency_s": 0.3087,
+      "worker_p95_latency_s": 5.0,
+      "peak_kafka_lag": 29.0,
+      "peak_worker_cpu_cores": 3.428,
+      "peak_worker_memory_mb": 2753.2
+    }
+  ]
+}
