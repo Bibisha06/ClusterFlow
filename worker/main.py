@@ -19,7 +19,7 @@ from uuid import UUID
 
 from aiokafka import AIOKafkaConsumer
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
@@ -103,8 +103,9 @@ class MetricsHandler:
             return
 
         if path == "/ready":
-            status = 200 if self._server_ready_ref[0] else 503
-            payload = b'{"status":"ok"}' if self._server_ready_ref[0] else b'{"status":"not_ready"}'
+            ready = _kafka_ready or self._server_ready_ref[0]
+            status = 200 if ready else 503
+            payload = b'{"status":"ok"}' if ready else b'{"status":"not_ready"}'
             await send({
                 "type": "http.response.start",
                 "status": status,
@@ -152,8 +153,11 @@ async def process_image(
 ) -> dict[str, Any]:
     """Process a single image: embed, hash, store embedding, update DB."""
     async with ctx.session_factory() as session:
-        # Fetch image record with row lock
-        image = await session.get(Image, image_id)
+        # Fetch image record with row lock to prevent concurrent double-processing
+        result = await session.execute(
+            select(Image).where(Image.image_id == image_id).with_for_update()
+        )
+        image = result.scalar_one_or_none()
         if image is None:
             raise ValueError(f"Image {image_id} not found in database")
         if image.status == "processed":
@@ -171,9 +175,9 @@ async def process_image(
         await update_image_failed(ctx, image_id, job_id, f"MinIO download failed: {exc}")
         raise
 
-    # Compute embedding and perceptual hash
+    # Compute embedding and perceptual hash (offload blocking ML/model-load to thread)
     try:
-        embedding, phash = embed(image_bytes, model_name=ctx.model_name)
+        embedding, phash = await asyncio.to_thread(embed, image_bytes, ctx.model_name)
     except Exception as exc:
         await update_image_failed(ctx, image_id, job_id, f"ML embedding failed: {exc}")
         raise
@@ -183,7 +187,8 @@ async def process_image(
 
     # Store embedding in Qdrant
     try:
-        ctx.vector_store.store_embedding(
+        await asyncio.to_thread(
+            ctx.vector_store.store_embedding,
             image_id=str(image_id),
             job_id=str(job_id),
             embedding=embedding,
@@ -194,19 +199,26 @@ async def process_image(
         await update_image_failed(ctx, image_id, job_id, f"Qdrant store failed: {exc}")
         raise
 
-# Update image record with results
+    # Update image record with results and atomically increment job counter
+    now = datetime.now(timezone.utc)
     async with ctx.session_factory() as session:
-        image = await session.get(Image, image_id)
+        result = await session.execute(
+            select(Image).where(Image.image_id == image_id).with_for_update()
+        )
+        image = result.scalar_one_or_none()
         if image is None:
             raise ValueError(f"Image {image_id} not found after processing")
+        if image.status == "processed":
+            logger.info("Image %s already marked processed, skipping counter increment", image_id)
+            return {"skipped": True, "reason": "already_processed"}
         image.status = "processed"
         image.phash = phash
-        image.processed_at = datetime.now(timezone.utc)
-        # Increment job's processed_images counter
-        job = await session.get(Job, job_id)
-        if job:
-            job.processed_images += 1
-            job.updated_at = datetime.now(timezone.utc)
+        image.processed_at = now
+        await session.execute(
+            update(Job)
+            .where(Job.job_id == job_id)
+            .values(processed_images=Job.processed_images + 1, updated_at=now)
+        )
         await session.commit()
 
     return {"skipped": False, "embedding": embedding, "phash": phash, "sha256": sha256}
@@ -240,11 +252,15 @@ async def update_image_failed(
 async def trigger_clustering(ctx: ProcessingContext, job_id: UUID) -> dict[str, Any]:
     """Run DBSCAN clustering for all embeddings in a job and persist results."""
     start = time.perf_counter()
+    default_eps = "0.03" if ctx.model_name == "mobilenet" else "0.25"
+    eps = float(os.getenv("DBSCAN_EPS", default_eps))
+    min_samples = int(os.getenv("DBSCAN_MIN_SAMPLES", "2"))
     try:
-        result = ctx.vector_store.cluster_job(
+        result = await asyncio.to_thread(
+            ctx.vector_store.cluster_job,
             job_id=str(job_id),
-            eps=0.25,
-            min_samples=2,
+            eps=eps,
+            min_samples=min_samples,
             metric="cosine",
             persist=True,
         )
@@ -252,13 +268,21 @@ async def trigger_clustering(ctx: ProcessingContext, job_id: UUID) -> dict[str, 
         CLUSTERING_DURATION.observe(duration)
         CLUSTERING_TRIGGERED.inc()
 
-        # Update job status to clustering -> completed
+        # Persist cluster assignments to PostgreSQL and mark job completed
+        now = datetime.now(timezone.utc)
         async with ctx.session_factory() as session:
+            for item in result.get("assignments", []):
+                await session.execute(
+                    update(Image)
+                    .where(Image.image_id == UUID(item["image_id"]))
+                    .values(cluster_id=item["cluster_id"])
+                )
             job = await session.get(Job, job_id)
             if job:
                 job.status = "completed"
-                job.completed_at = datetime.now(timezone.utc)
-                await session.commit()
+                job.updated_at = now
+                job.completed_at = now
+            await session.commit()
 
         logger.info(
             "Clustering completed for job %s: %d clusters, %d outliers, silhouette=%.4f",
@@ -280,18 +304,26 @@ async def trigger_clustering(ctx: ProcessingContext, job_id: UUID) -> dict[str, 
 
 
 async def maybe_trigger_clustering(ctx: ProcessingContext, job_id: UUID) -> None:
-    """Check if all images in a job are processed and trigger clustering if so."""
+    """Check if all images in a job are processed and trigger clustering once."""
+    should_cluster = False
     async with ctx.session_factory() as session:
-        job = await session.get(Job, job_id)
+        result = await session.execute(
+            select(Job).where(Job.job_id == job_id).with_for_update()
+        )
+        job = result.scalar_one_or_none()
         if not job:
             return
         terminal_count = job.processed_images + job.failed_images
         if job.total_images > 0 and terminal_count >= job.total_images:
-            if job.status in ("processing", "clustering"):
+            if job.status == "processing":
                 logger.info("All images processed for job %s, triggering clustering", job_id)
                 job.status = "clustering"
+                job.updated_at = datetime.now(timezone.utc)
                 await session.commit()
-                await trigger_clustering(ctx, job_id)
+                should_cluster = True
+
+    if should_cluster:
+        await trigger_clustering(ctx, job_id)
 
 
 async def consume_loop(ctx: ProcessingContext, stop_event: asyncio.Event) -> None:

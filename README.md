@@ -1,278 +1,239 @@
 # ClusterFlow
 
-Distributed image clustering pipeline. Upload an image dataset, and ClusterFlow
-stores it in MinIO, computes CLIP embeddings in a Kafka-driven worker fleet,
-indexes vectors in Qdrant, groups near-duplicates with DBSCAN, and serves
-results (clusters + similarity search) through a FastAPI backend and a
-Streamlit UI.
+Distributed, cloud-native image deduplication, similarity search, and clustering pipeline. Upload an image dataset and ClusterFlow stores normalized JPEGs in MinIO, distributes events over Apache Kafka, extracts 512-dimensional MobileNetV3-Small / CLIP embeddings and perceptual hashes across scalable worker pods, indexes vectors in Qdrant, automatically clusters near-duplicates with DBSCAN, and serves interactive results through FastAPI, Streamlit, Prometheus, and Grafana.
 
 ## Architecture
 
 ```
-                ┌────────────────────────── Docker network: clusterflow ──────────────────────────┐
-                │                                                                                 │
-  POST /jobs    │  ┌──────────┐   publish   ┌──────────┐   consume   ┌──────────┐                 │
-  POST /upload ─┼─▶│ FastAPI  ├─────────────▶│  Kafka   ├────────────▶│  Worker  │                 │
-  images        │  │  (8000)  │  images topic│ (8 part.)│  N workers  │          │                 │
-                │  └────┬─────┘              └──────────┘             └────┬─────┘                 │
-                │       │                                                  │                       │
-                │       │ store/retrieve JPEGs                download     │ embed (CLIP)          │
-                │       ▼                                                    │ + perceptual hash     │
-                │  ┌──────────┐        ┌────────────┐    store vectors       ▼                       │
-                │  │  MinIO   │        │ PostgreSQL │◀──────────────────────┤                       │
-                │  │ (9000/9001)       │  (5432)    │   update statuses     │                       │
-                │  └──────────┘        └─────▲──────┘                       │                       │
-                │                            │        all images done       │                       │
-                │                            │        ┌─────────────────────┘                       │
-                │                            │        ▼                                             │
-                │                            │  ┌──────────┐  DBSCAN   ┌──────────┐                 │
-                │  GET /jobs/{id}/results ◀──┼──┤  Qdrant  │◀──────────┤ clustering│                 │
-                │  GET  /search (UI)         │  │ (6333)   │  cosine   │ (sklearn) │                 │
-                │                            │  └──────────┘           └──────────┘                 │
-                │       ┌──────────┐         ┌────────────┐        ┌──────────┐                     │
-                │       │ Streamlit│◀────────┤ Prometheus │◀───────│ Grafana  │ (k8s monitoring)    │
-                │       │ UI (8501)│  metrics│  (k8s)     │ scrape │  (k8s)   │                     │
-                │       └──────────┘         └────────────┘        └──────────┘                     │
-                └─────────────────────────────────────────────────────────────────────────────────┘
+                ┌────────────────────── Kubernetes / Docker: clusterflow ──────────────────────┐
+                │                                                                              │
+  POST /jobs    │  ┌──────────┐   publish   ┌──────────┐   consume   ┌──────────┐              │
+  POST /images ─┼─▶│ FastAPI  ├────────────▶│  Kafka   ├────────────▶│ Workers  │ (1..8 pods)  │
+                │  │  (8000)  │ images (8p) │  (9092)  │             │  (8001)  │              │
+                │  └────┬─────┘             └──────────┘             └────┬─────┘              │
+                │       │ store JPEGs / metadata                download  │ embed (MobileNet / │
+                │       ▼                                                 │ CLIP) + pHash      │
+                │  ┌──────────┐        ┌────────────┐   store vectors     ▼                    │
+                │  │  MinIO   │        │ PostgreSQL │◀────────────────────┤                    │
+                │  │(9000/9001│        │   (5432)   │  atomic counters    │                    │
+                │  └──────────┘        └─────▲──────┘  & cluster_id       │                    │
+                │                            │       all images done      │                    │
+                │                            │       ┌────────────────────┘                    │
+                │                            │       ▼                                         │
+                │                            │  ┌──────────┐  DBSCAN   ┌────────────┐          │
+                │  GET /jobs/{id}/results ◀──┼──┤  Qdrant  │◀──────────┤ Clustering │          │
+                │  Streamlit UI (8501)   ◀───┼──┤  (6333)  │  cosine   │ + Silh.    │          │
+                │                            │  └──────────┘           └────────────┘          │
+                │  ┌────────────────┐        ┌────────────┐            ┌────────────┐          │
+                │  │ Kafka Exporter ├───────▶│ Prometheus ├───────────▶│  Grafana   │          │
+                │  │    (9308)      │ scrape │   (9090)   │ datasource │   (3300)   │          │
+                │  └────────────────┘        └────────────┘            └────────────┘          │
+                └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Pipeline flow for one job:**
+**End-to-end flow for one job:**
 
-1. `POST /jobs` creates a job row; `POST /jobs/{id}/images` accepts JPEG/PNG/WebP
-   uploads, re-encodes them as JPEG into MinIO at `images/{job_id}/{image_id}.jpg`,
-   records rows in PostgreSQL, and publishes one Kafka message per image to the
-   `images` topic (8 partitions).
-2. Workers (`docker compose up --scale worker=N`) consume messages, download each
-   image from MinIO, compute a normalized 512-dim CLIP embedding plus a 64-bit
-   DCT perceptual hash and SHA-256, and upsert the vector into the Qdrant
-   `embeddings` collection (cosine distance).
-3. After each image, the worker updates PostgreSQL
-   (`images.status`, `jobs.processed_images`). When every image reaches a terminal
-   state, the worker flips the job to `clustering` and runs DBSCAN
-   (`metric="cosine"`, `eps=0.25`, `min_samples=2`) over the job's vectors in
-   Qdrant, writing `cluster_id` back to every point and image row, then marks the
-   job `completed`.
-4. `GET /jobs/{id}/results` returns cluster groups with presigned MinIO URLs
-   (409 until the job is `completed`). The Streamlit UI shows the same plus
-   cosine similarity search against Qdrant.
+1. `POST /jobs` creates a job row; `POST /jobs/{id}/images` validates JPEG/PNG/WebP uploads (≤ 10 MB), fixes EXIF rotation, normalizes to JPEG into MinIO at `images/{job_id}/{image_id}.jpg`, inserts metadata in PostgreSQL, and publishes one `{job_id, image_id, minio_key}` message per image to Kafka topic `images` (**8 partitions**).
+2. Independent worker pods consume from `images` (consumer group `clusterflow-workers`), lock the image row to prevent duplicate processing, download the JPEG from MinIO, extract a 512-d L2-normalized embedding (**MobileNetV3-Small** baked into the worker image by default; **CLIP ViT-B/32** also supported) + 64-bit DCT perceptual hash (`pHash`) + SHA-256, upsert into Qdrant (`embeddings`, cosine distance), and atomically increment `jobs.processed_images` in PostgreSQL.
+3. The worker that finishes the final image acquires a row lock on `jobs`, transitions `processing → clustering`, runs **DBSCAN** (`metric="cosine"`, `eps=0.03` for MobileNet / `0.25` for CLIP, `min_samples=2`), computes the **Silhouette Score**, persists `cluster_id` back to both Qdrant and PostgreSQL, and marks the job `completed`.
+4. `GET /jobs/{id}/results` returns clusters + presigned MinIO URLs. The **Streamlit UI** renders grouped image grids, outliers (`-1`), Silhouette Score, interactive `eps` tuning, and Qdrant cosine similarity search.
+
+---
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `api/` | FastAPI backend: uploads, jobs, results, health, Prometheus metrics (`api/app/`, tests in `api/tests/`) |
-| `worker/` | Kafka consumer worker: CLIP embeddings, Qdrant upserts, DBSCAN trigger, metrics on `:8001` |
-| `contracts/` | Shared ML/vector/message contracts used by api and worker: `ml.py` (embed, hashes), `clustering.py` (DBSCAN + silhouette), `vector_store.py` (Qdrant), `messages.py` (Kafka message) |
-| `ui/` | Streamlit results UI (`ui/app.py`) |
-| `k8s/` | Member 5: Minikube manifests (`k8s/base/`), monitoring stack (`k8s/monitoring/`: Prometheus + Grafana + kafka-exporter), dummy worker for pre-M4 testing |
-| `scripts/` | Sample-image generator, model & API benchmarks, bash smoke test |
-| `sql/` | PostgreSQL init schema (`jobs`, `images` tables + indexes) |
-| `tests/` | Unit tests for clustering, similarity, vector store, ML contracts |
-| `reports/` | Member benchmark reports (JSON + markdown) |
-| `sample_images/` | Generated sample JPEGs for smoke tests |
-| `test_smoke.py` | Python end-to-end smoke test (job → upload → poll → results) |
+| `api/` | FastAPI backend: uploads, jobs, results, `/health`, `/ready`, `/metrics` (`api/app/`, `api/tests/`) |
+| `worker/` | Kafka consumer worker (`worker/main.py`, `worker/Dockerfile` with pre-baked MobileNetV3-Small weights, `:8001` metrics) |
+| `contracts/` | Shared interfaces: `ml.py` (preprocess, MobileNet/CLIP `embed`, pHash, SHA-256), `clustering.py` (DBSCAN, Silhouette), `vector_store.py` (Qdrant), `messages.py` (Kafka schema) |
+| `ui/` | Streamlit visual clustering & similarity search UI (`ui/app.py`, `ui/data.py`, `ui/Dockerfile`) |
+| `k8s/` | Kubernetes (Minikube) manifests: `k8s/base/` (stack + UI), `k8s/monitoring/` (Kafka Exporter, Prometheus, Grafana), `k8s/dummy-worker/` (pre-M4 stub) |
+| `scripts/` | `make_sample_images.py`, `benchmark_models.py`, `benchmark_api.py`, `benchmark_k8s_scaling.py`, `smoke_test.sh` |
+| `sql/` | PostgreSQL initialization schema (`sql/init.sql`) |
+| `tests/` | Unit & contract tests for ML, clustering, cosine similarity, evaluation, Qdrant, and UI helpers |
+| `reports/` | Member 1 ML benchmarks (`member1_report.md`), Member 5 Kubernetes scaling & bottleneck analysis (`member5_infra_report.md`, `member5_scaling_benchmarks.json`) |
+| `test_smoke.py` | End-to-end Python smoke test (create job → upload 20 images → poll → print clusters) |
 
-## Quick start (Docker Compose)
+---
 
-Requires Docker Desktop. Ports: API `8000`, worker metrics `8001`, Kafka host
-listener `29092`, MinIO `9000`/`9001`, Postgres `5432`, Qdrant `6333`/`6334`.
+## Final Project Setup (Kubernetes on Minikube — Recommended)
 
-```bash
-cp .env.example .env          # demo credentials, fine for local dev
-docker compose up -d --build  # builds api + worker, starts all infra
-docker compose ps             # wait for postgres/kafka/qdrant/minio healthy
+### Prerequisites
+* **Docker Desktop** installed and running (Linux containers enabled).
+* **kubectl** installed (bundled with Docker Desktop).
+* **Minikube** installed (`v1.35+`). On Windows PowerShell, install directly if missing:
+  ```powershell
+  New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\bin" | Out-Null
+  Invoke-WebRequest -Uri "https://github.com/kubernetes/minikube/releases/latest/download/minikube-windows-amd64.exe" -OutFile "$env:USERPROFILE\bin\minikube.exe"
+  $env:Path += ";$env:USERPROFILE\bin"
+  ```
+* **Python 3.11+** (only needed on host if running `test_smoke.py` or benchmark scripts).
+
+### Step 1: Clone the repository and start Minikube
+```powershell
+git clone https://github.com/Bibisha06/cc-ml.git
+cd cc-ml
+
+minikube start --driver=docker --cpus=4 --memory=6144
+minikube addons enable metrics-server
 ```
 
-Run the end-to-end smoke test (creates a job, uploads ~20 sample images, waits
-for the worker, fetches results):
+### Step 2: Build and load all 3 application images into Minikube
+```powershell
+docker build -t clusterflow-api:dev -f api/Dockerfile .
+docker build -t clusterflow-ui:dev -f ui/Dockerfile .
+docker build -t clusterflow-worker:latest -f worker/Dockerfile .
 
-```bash
-python scripts/make_sample_images.py   # generates sample JPEGs if missing
-python test_smoke.py                   # needs a few minutes: worker loads CLIP on first run
+# Load images into Minikube
+minikube image load clusterflow-api:dev
+minikube image load clusterflow-ui:dev
+minikube image load clusterflow-worker:latest
+```
+*(Tip on Windows: if `minikube image load` is slow for large images, you can stream directly into Minikube's containerd via `cmd /c "docker save clusterflow-worker:latest | docker exec -i minikube ctr -n k8s.io images import -"`.)*
+
+### Step 3: Deploy the ClusterFlow stack and observability stack
+```powershell
+kubectl apply -f k8s/base/
+kubectl apply -f k8s/monitoring/
+
+# Wait until all pods are 1/1 Running (kafka-init and minio-init should be Completed)
+kubectl -n clusterflow get pods -w
 ```
 
-Or with curl:
-
-```bash
-# 1. create a job
-JOB=$(curl -s -X POST http://localhost:8000/jobs -H 'Content-Type: application/json' -d '{"name":"demo"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["job_id"])')
-
-# 2. upload images
-curl -X POST http://localhost:8000/jobs/$JOB/images -F files=@sample_images/sample_00.jpg -F files=@sample_images/sample_01.jpg
-
-# 3. poll until completed, then fetch clusters
-curl http://localhost:8000/jobs/$JOB
-curl http://localhost:8000/jobs/$JOB/results
+Verify readiness once pods are running:
+```powershell
+kubectl -n clusterflow exec deployment/api -- python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/ready').read().decode())"
+# Expected: {"status":"ok","checks":{"postgres":"ok","minio":"ok","kafka":"ok"}}
 ```
 
-Scaling workers (topic has 8 partitions; don't add `container_name` to the worker service):
+### Step 4: Expose services locally (port-forwards)
+Run each command in its own terminal tab (avoids ports `3000`, `3001`, and `4000`):
+```powershell
+kubectl -n clusterflow port-forward svc/ui 8501:8501
+kubectl -n clusterflow port-forward svc/api 8000:8000
+kubectl -n clusterflow port-forward svc/grafana 3300:3000
+kubectl -n clusterflow port-forward svc/prometheus 9090:9090
+kubectl -n clusterflow port-forward svc/minio 9000:9000 9001:9001
+kubectl -n clusterflow port-forward svc/qdrant 6333:6333
+```
 
-```bash
+| Service | Local URL | Credentials / Notes |
+|---|---|---|
+| **Visual Clustering UI (Streamlit)** | http://localhost:8501 | Grouped image thumbnails, outliers, Silhouette Score, similarity search *(keep MinIO `9000` forwarded for image thumbnails)* |
+| **FastAPI / Swagger Docs** | http://localhost:8000/docs | Upload jobs, check status, fetch cluster results |
+| **Grafana Dashboard** | http://localhost:3300 | `admin` / `admin` → **Dashboards → ClusterFlow → ClusterFlow Observability** |
+| **Prometheus** | http://localhost:9090/targets | Verifies `api`, all `worker` replicas, `kafka-exporter`, and `cAdvisor` are `UP` |
+| **MinIO Console** | http://localhost:9001 | `clusterflow` / `clusterflow-dev-secret` (`images` bucket) |
+| **Qdrant Dashboard** | http://localhost:6333/dashboard | `embeddings` collection (512-d cosine vectors + payloads) |
+
+### Step 5: Run an end-to-end visual clustering job
+```powershell
+python scripts/make_sample_images.py
+python test_smoke.py
+```
+`make_sample_images.py` creates 20 images (4 distinct scenes × 3 near-duplicate variants + 8 unique outliers). With the default MobileNetV3-Small + `DBSCAN_EPS=0.03` configuration:
+* All 4 scene groups cluster into **4 clusters of 3 images each**,
+* All 8 unique images are labeled **outliers (`-1`)**,
+* **Silhouette Score ≈ `0.7439`**.
+
+Open **http://localhost:8501** and select the job to inspect the grouped thumbnails visually.
+
+### Step 6: Scale workers & run the 1/2/4/8-worker scaling benchmark
+Scale workers manually at any time (Prometheus autodiscovers new pods automatically):
+```powershell
+kubectl -n clusterflow scale deployment/worker --replicas=4
+kubectl -n clusterflow get pods -l app=worker
+```
+Or run the automated 1, 2, 4, 8-worker Kubernetes scaling benchmark (saves raw metrics to `reports/member5_scaling_benchmarks.json`):
+```powershell
+python scripts/benchmark_k8s_scaling.py
+```
+See [reports/member5_infra_report.md](reports/member5_infra_report.md) for the recorded scaling table and bottleneck analysis.
+
+---
+
+## Alternative Setup: Local Docker Compose
+
+For local development without Kubernetes:
+```powershell
+Copy-Item .env.example .env       # macOS/Linux: cp .env.example .env
+docker compose up -d --build
+docker compose ps
+```
+Scale workers in Compose:
+```powershell
 docker compose up -d --scale worker=4
 ```
+Run the Streamlit UI locally against Compose:
+```powershell
+pip install -r requirements-clustering.txt
+streamlit run ui/app.py
+```
+**Warning:** `docker compose down` preserves named volumes; `docker compose down --volumes` permanently deletes PostgreSQL, MinIO, and Qdrant data.
 
-**Warning:** `docker compose down` keeps data volumes; `docker compose down --volumes`
-permanently deletes PostgreSQL, MinIO, and Qdrant data.
+---
 
-## Services and ports
-
-| Service | Address | Notes |
-|---|---|---|
-| FastAPI / OpenAPI docs | http://localhost:8000 / `/docs` | Uploads, jobs, results |
-| API health / ready / metrics | `/health` `/ready` `/metrics` | Prometheus metrics |
-| Worker metrics / health | http://localhost:8001 `/metrics` `/health` `/ready` | `images_processed_total`, latency, clustering histograms |
-| Streamlit UI | `streamlit run ui/app.py` → http://localhost:8501 | Clusters + similarity search |
-| Kafka | `localhost:29092` (host) / `kafka:9092` (in-compose) | Single-node KRaft, topic `images` × 8 partitions |
-| MinIO API / console | http://localhost:9000 / http://localhost:9001 | S3-compatible, bucket `images` |
-| PostgreSQL | `localhost:5432` | DB `clusterflow` |
-| Qdrant REST / gRPC | `localhost:6333` / `6334` | Collection `embeddings`, cosine distance |
-
-The compose file pins archived `bitnamilegacy/minio` images (Docker Hub
-availability workaround) — for local dev only.
-
-## API reference
+## API Reference
 
 | Method & path | Description |
 |---|---|
 | `POST /jobs` | Create a job (`{"name": "..."}`) |
 | `GET /jobs` | List jobs (`offset`, `limit`) |
-| `GET /jobs/{job_id}` | Counts, queued images, completion % |
-| `POST /jobs/{job_id}/images` | Multipart upload, field `files`; returns `image_ids` + per-file failures (207 on partial failure) |
+| `GET /jobs/{job_id}` | Job counts, queued images, completion % |
+| `POST /jobs/{job_id}/images` | Multipart upload (`files` field); returns `image_ids` + per-file failures |
 | `GET /jobs/{job_id}/images` | List images (`offset`, `limit`, `status`) |
-| `GET /jobs/{job_id}/results` | Cluster groups + presigned image URLs; `409` until `completed` |
-| `POST /upload` | One-image convenience upload; creates a job if `job_id` omitted |
+| `GET /jobs/{job_id}/results` | Cluster groups + presigned MinIO URLs (`409` until `completed`) |
+| `POST /upload` | Single-image upload (`file` field; creates a job if `job_id` omitted) |
 | `GET /images/{image_id}` | Image metadata |
 | `GET /images/{image_id}/file` | Redirect to presigned MinIO download |
-| `PATCH /internal/images/{image_id}/status` | Worker alternative to direct DB updates (`status`, `phash`, `cluster_id`, `error`) |
-| `GET /health` / `GET /ready` | Liveness; readiness checks Postgres, MinIO, Kafka |
+| `GET /health` / `GET /ready` | Liveness & readiness probes (Postgres, MinIO, Kafka) |
 | `GET /metrics` | Prometheus API metrics |
 
-Accepted inputs: JPEG, PNG, WebP, ≤ 10 MB each (`MAX_UPLOAD_SIZE_MB`).
-
-## Kafka message contract
-
-Topic `images`, one JSON message per stored image:
-
-```json
-{"job_id": "<uuid>", "image_id": "<uuid>", "minio_key": "images/<job_id>/<image_id>.jpg"}
-```
-
-Pydantic model: `contracts/messages.py` (`ImageMessage`, `TOPIC`).
-
-## Database schema
-
-`sql/init.sql` + `api/app/models.py`:
-
-- `jobs`: `job_id, name, status, total_images, processed_images, failed_images,
-  created_at, updated_at, completed_at`. Status flow: `created → processing →
-  clustering → completed` (or `failed`).
-- `images`: `image_id, job_id, filename, content_type, size_bytes, minio_key,
-  status, phash, cluster_id, error, retries, created_at, processed_at`. Status:
-  `uploaded → queued → processing → processed` (or `failed`). Indexed on
-  `job_id` and `status`.
-
-## Worker service (Member 4)
-
-`worker/main.py` — an asyncio Kafka consumer (`aiokafka`, consumer group
-`clusterflow-workers`, manual offset commit after each batch). Per image:
-
-1. Mark `processing` in PostgreSQL.
-2. Download from MinIO (`api/app/storage.ImageStorage.get_image`).
-3. `contracts/ml.embed()` → CLIP ViT-B/32 normalized 512-dim vector + 64-bit
-   perceptual hash; `ML_MODEL=mobilenet` swaps in MobileNetV3 (pooled to 512).
-4. Upsert to Qdrant `embeddings` (point ID = deterministic UUIDv5 of `image_id`).
-5. Mark `processed`, increment `jobs.processed_images`; on failure mark `failed`
-   with error text and increment `failed_images`.
-6. When `processed + failed == total_images`: run
-   `QdrantVectorStore.cluster_job()` (DBSCAN, cosine, eps 0.25, min_samples 2;
-   silhouette score reported when >1 cluster), persist `cluster_id` payloads,
-   mark job `completed`.
-
-Serves `/metrics` (`:8001`): `images_processed_total`, `image_latency_seconds`,
-`kafka_consumer_lag`, `clustering_duration_seconds`, `clustering_triggered_total`,
-`worker_errors_total{error_type}`.
-
-The Docker image uses CPU-only PyTorch wheels
-(`--extra-index-url https://download.pytorch.org/whl/cpu`) — ~1.9 GB vs ~4 GB
-with CUDA. First processing run loads CLIP weights (~2–3 min); keep smoke-test
-timeouts ≥ 300 s.
-
-## Similarity search, clustering, UI (Member 2)
-
-- `contracts/clustering.py`: `cluster_embeddings` (DBSCAN, cosine), `evaluate_silhouette`
-  (excludes noise; `None` when undefined, e.g. single cluster),
-  `summarize_clustering`, `group_by_cluster`.
-- `contracts/vector_store.py`: `QdrantVectorStore` with `store_embedding`, `search`
-  (optional `job_id` filter), `get_job_points` (paginated), `update_cluster_ids`,
-  `cluster_job`. `VECTOR_STORE=stub` (in-memory) or `qdrant`.
-- `ui/app.py` / `ui/data.py`: Streamlit UI over real API data — job list, cluster
-  sizes, outliers, silhouette score, Qdrant cosine search.
-
-```bash
-streamlit run ui/app.py    # with the compose stack running
-```
-
-## Kubernetes & observability (Member 5)
-
-`k8s/` translates the compose stack to Minikube. See [`k8s/README.md`](k8s/README.md)
-for the full walkthrough. Short version:
-
-```bash
-minikube start --cpus=4 --memory=6144 && minikube addons enable metrics-server
-minikube image build -t clusterflow-api:dev -f api/Dockerfile .
-kubectl apply -f k8s/base/ && kubectl apply -f k8s/monitoring/
-kubectl -n clusterflow get pods -w
-```
-
-NodePorts: API `30800`, Prometheus `30900`, Grafana `30300` (admin/admin).
-Grafana ships a pre-provisioned ClusterFlow dashboard; kafka-exporter exposes
-lag/consumer metrics. Scale with
-`kubectl -n clusterflow scale deployment/worker --replicas=N`.
-
-## Tests & benchmarks
-
-```bash
-pip install -r api/requirements.txt -r requirements-clustering.txt
-python -m pytest tests api/tests -q        # unit + API tests
-python scripts/make_sample_images.py
-bash scripts/smoke_test.sh                 # bash e2e alternative (SMOKE_TIMEOUT_SECONDS, API_URL overridable)
-python test_smoke.py                       # python e2e against localhost:8000
-```
-
-Benchmarks:
-
-```bash
-python scripts/benchmark_models.py --scenes 6 --output ml-benchmark.json   # CLIP vs MobileNet, PR/F1 on synthetic duplicates
-python scripts/benchmark_api.py --base-url http://localhost:8000 --image-dir sample_images --workers 1 2 4 8 --output upload-benchmark.json
-```
-
-Results in `reports/`. Synthetic-set numbers — not production thresholds.
+---
 
 ## Configuration
 
-All settings live in `.env` (git-ignored; template in `.env.example`). Key
-variables:
+Kubernetes settings live in `k8s/base/00-namespace-config.yaml` (and local Compose settings in `.env` / `.env.example`):
 
-| Variable | Default | Purpose |
+| Variable | Kubernetes Default | Purpose |
 |---|---|---|
-| `POSTGRES_*` / `DATABASE_URL` | `clusterflow` / asyncpg DSN | Postgres connection |
-| `MINIO_*` | `minio:9000`, bucket `images` | Object storage; `MINIO_PUBLIC_ENDPOINT=http://localhost:9000` for presigned URLs |
-| `KAFKA_BOOTSTRAP_SERVERS` / `KAFKA_TOPIC` / `KAFKA_GROUP_ID` | `kafka:9092` / `images` / `clusterflow-workers` | Kafka |
-| `QDRANT_URL` / `VECTOR_STORE` | `http://qdrant:6333` / `qdrant` | Vector store (`stub` = in-memory) |
-| `ML_MODEL` | `clip` | `clip` or `mobilenet` |
-| `METRICS_PORT` | `8001` | Worker metrics port |
-| `API_HOST` / `API_PORT` | `0.0.0.0` / `8000` | API bind |
+| `DATABASE_URL` / `POSTGRES_*` | `clusterflow` asyncpg DSN | PostgreSQL connection |
+| `MINIO_ENDPOINT` / `MINIO_BUCKET` | `minio:9000` / `images` | Internal MinIO endpoint & bucket |
+| `MINIO_PUBLIC_ENDPOINT` | `http://localhost:9000` | Host-accessible base URL for presigned image links |
+| `KAFKA_BOOTSTRAP_SERVERS` / `KAFKA_TOPIC` / `KAFKA_GROUP_ID` | `kafka:9092` / `images` / `clusterflow-workers` | Kafka broker, 8-partition topic, consumer group |
+| `QDRANT_URL` / `VECTOR_STORE` | `http://qdrant:6333` / `qdrant` | Qdrant REST URL (`qdrant` or `stub`) |
+| `ML_MODEL` | `mobilenet` | `mobilenet` (pre-baked, 4.7× faster) or `clip` |
+| `DBSCAN_EPS` / `DBSCAN_MIN_SAMPLES` | `0.03` / `2` | DBSCAN cosine threshold (`0.03` for MobileNet, `0.25` for CLIP) |
+| `METRICS_PORT` | `8001` | Worker Prometheus & health probe port |
 | `MAX_UPLOAD_SIZE_MB` | `10` | Per-image upload cap |
-| `CORS_ORIGINS` | `*` | Browser origins |
 
-Credentials in `.env.example` are demo-only. Change them before sharing the
-stack beyond a trusted local machine.
+---
 
-## Team members
+## Running Tests & Benchmarks
 
-| Member | Contribution |
+```powershell
+pip install -r api/requirements.txt -r requirements-clustering.txt
+python -m pytest tests api/tests -q
+
+# Model comparison benchmark (CLIP vs MobileNet)
+python scripts/benchmark_models.py --scenes 6 --output reports/member1_model_benchmarks.json
+
+# Upload API load benchmark
+python scripts/benchmark_api.py --base-url http://localhost:8000 --image-dir sample_images --workers 1 2 4 8 --output reports/api-benchmark.json
+
+# Kubernetes 1/2/4/8-worker end-to-end scaling benchmark
+python scripts/benchmark_k8s_scaling.py
+```
+
+---
+
+## Team Members
+
+| Member | Area & Deliverable |
 |---|---|
-| Member 1 | Backend & storage: FastAPI API, Postgres schema, MinIO storage, Kafka publishing, benchmarks |
-| Member 2 | Similarity search & clustering: DBSCAN, silhouette evaluation, Qdrant vector store, Streamlit UI |
-| Member 4 | Worker service: Kafka consumer, CLIP embedding pipeline, Qdrant indexing, DBSCAN trigger, worker metrics |
-| Member 5 | Kubernetes & observability: Minikube manifests, Prometheus, Grafana dashboard, kafka-exporter |
+| **Member 1 (Abhishree)** | Image Processing & ML: preprocessing, CLIP & MobileNet embeddings (`contracts/ml.py`), perceptual hashing, synthetic duplicate benchmarks, final report |
+| **Member 2 (Srusmita)** | Similarity Search & Clustering: cosine similarity, Qdrant store (`contracts/vector_store.py`), DBSCAN & Silhouette Score (`contracts/clustering.py`), Streamlit UI (`ui/`) |
+| **Member 3 (Mithali)** | Backend & Storage: FastAPI upload/job/results APIs (`api/`), MinIO storage, PostgreSQL schema (`sql/init.sql`), Kafka producer, `docker-compose.yml` |
+| **Member 4 (Tanishq)** | Distributed Processing: Kafka consumer workers (`worker/`), async idempotent processing, DBSCAN trigger, worker Prometheus metrics, worker Dockerfile |
+| **Member 5 (Bibisha)** | Infrastructure & Observability: Minikube Kubernetes manifests (`k8s/base/`), multi-replica worker scaling, Prometheus + Kafka Exporter + Grafana (`k8s/monitoring/`), scaling & bottleneck analysis (`reports/member5_infra_report.md`) |

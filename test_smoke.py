@@ -18,8 +18,8 @@ async def main():
         print("Generating sample images...")
         # Import and run the sample generator
         sys.path.insert(0, "scripts")
-        from make_sample_images import main as gen_main
-        await gen_main(["--output-dir", str(SAMPLE_DIR)])
+        from make_sample_images import generate
+        generate(SAMPLE_DIR)
 
     async with httpx.AsyncClient(timeout=30.0) as client:
         # Create job

@@ -17,6 +17,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY worker/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
+# Pre-bake MobileNetV3-Small weights so worker pods start without network downloads
+ENV TORCH_HOME=/app/.cache/torch
+RUN mkdir -p /app/.cache/torch \
+    && python -c "from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small; mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.DEFAULT)"
+
 COPY worker /app/worker
 COPY contracts /app/contracts
 COPY api/app /app/app
